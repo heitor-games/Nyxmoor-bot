@@ -1,275 +1,138 @@
 require('dotenv').config();
-const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { Client, GatewayIntentBits, EmbedBuilder } = require('discord.js');
 const { createClient } = require('@supabase/supabase-js');
 
-// --- CONFIGURAÇÃO ---
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-const client = new Client({
-    intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent
-    ]
+client.once('clientReady', () => {
+    console.log(`🤖 Bot Lázaro online como ${client.user.tag}`);
 });
 
-// --- DEFINIÇÃO DOS COMANDOS (Slash Commands) ---
-const commands = [
-    new SlashCommandBuilder()
-        .setName('saldo')
-        .setDescription('Veja quantas Runas você tem.'),
-    new SlashCommandBuilder()
-        .setName('resgatar')
-        .setDescription('Resgate um código de cupom do Instagram.')
-        .addStringOption(option => 
-            option.setName('codigo')
-                .setDescription('O código secreto que você recebeu')
-                .setRequired(true))
-]
-.map(command => command.toJSON());
-
-// --- CONFIGURAÇÃO DE CARGOS ---
-const ROLE_CONFIG = [
-    { nome: 'Viajante', min: 1000 },
-    { nome: 'Residente', min: 5000 }, // Exemplo de nível 2
-    { nome: 'Cidadão', min: 10000 }   // Exemplo de nível 3
-];
-
-// --- INICIALIZAÇÃO ---
-client.once('clientReady', async () => {
-    console.log(`🤖 Bot ${client.user.tag} online em Nyxmoor!`);
-
-    // Registra os comandos no servidor (para aparecerem quando digitar /)
-    const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-    try {
-        console.log('Atualizando comandos (/) ...');
-        await rest.put(
-            Routes.applicationGuildCommands(process.env.CLIENT_ID, process.env.GUILD_ID),
-            { body: commands },
-        );
-        console.log('Comandos registrados com sucesso!');
-    } catch (error) {
-        console.error(error);
-    }
-
-    // Inicia o loop de verificação de compras reais (a cada 60 segundos)
-    setInterval(checarComprasReais, 60000); 
-
-    // Auditoria de Cargos (a cada 30 minutos)
-    console.log("🕒 Iniciando auditoria de cargos...");
-    auditarCargos(); // Roda uma vez assim que liga
-    setInterval(auditarCargos, 30 * 60 * 1000);
-});
-
-// --- FUNÇÃO DE AUDITORIA (INTELIGENTE) ---
-async function auditarCargos() {
-    const guild = client.guilds.cache.get(process.env.GUILD_ID);
-    if (!guild) return console.log("❌ Guild não encontrada!");
-
-    console.log("🔄 Iniciando verificação massiva de cargos...");
-
-    // 1. Busca TODOS os usuários do banco de uma vez (muito mais rápido)
-    const { data: todosUsuarios, error } = await supabase
-        .from('users')
-        .select('discord_id, kiracoins');
-
-    if (error || !todosUsuarios) return console.error("Erro ao buscar usuários:", error);
-
-    // 2. Carrega todos os membros do Discord para o cache (necessário para ver quem está no server)
-    await guild.members.fetch(); 
-
-    let alteracoes = 0;
-
-    // 3. Loop Inteligente
-    for (const usuarioDB of todosUsuarios) {
-        const member = guild.members.cache.get(usuarioDB.discord_id);
-        
-        // Se o usuário do banco não está mais no servidor, ignora
-        if (!member) continue; 
-
-        const saldo = usuarioDB.kiracoins;
-
-        // Verifica cada regra de cargo
-        for (const config of ROLE_CONFIG) {
-            const role = guild.roles.cache.find(r => r.name === config.nome);
-            if (!role) {
-                console.log(`⚠️ Cargo '${config.nome}' não existe no servidor!`);
-                continue;
-            }
-
-            const temCargo = member.roles.cache.has(role.id);
-            const mereceCargo = saldo >= config.min;
-
-            // CASO A: Ganhou dinheiro suficiente, mas não tem o cargo
-            if (mereceCargo && !temCargo) {
-                try {
-                    await member.roles.add(role);
-                    console.log(`✅ PROMOVIDO: ${member.user.username} virou ${config.nome}`);
-                    alteracoes++;
-                    await sleep(1000); // PAUSA DE 1 SEGUNDO (Importante para Rate Limit)
-                } catch (e) {
-                    console.error(`Erro ao dar cargo para ${member.user.username}:`, e.message);
-                }
-            }
-            
-            // CASO B: Ficou pobre (gastou dabloons), tira o cargo
-            else if (!mereceCargo && temCargo) {
-                try {
-                    await member.roles.remove(role);
-                    console.log(`🔻 REBAIXADO: ${member.user.username} perdeu ${config.nome}`);
-                    alteracoes++;
-                    await sleep(1000); // PAUSA DE 1 SEGUNDO
-                } catch (e) {
-                    console.error(`Erro ao tirar cargo de ${member.user.username}:`, e.message);
-                }
-            }
-        }
-    }
-
-    if (alteracoes > 0) console.log(`🏁 Auditoria finalizada. ${alteracoes} usuários atualizados.`);
-    else console.log("🏁 Auditoria finalizada. Nenhuma alteração necessária.");
-}
-
-// Função utilitária para pausar o código (Sleep)
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-// --- GERENCIADOR DE COMANDOS ---
 client.on('interactionCreate', async interaction => {
     if (!interaction.isChatInputCommand()) return;
 
-    const { commandName } = interaction;
-    const discordId = interaction.user.id;
+    const { commandName, user, options } = interaction;
 
-    // COMANDO: /SALDO
-    if (commandName === 'saldo') {
-        await interaction.deferReply(); // Avisa o Discord que estamos processando
+    // --- COMANDO: /historia ---
+    if (commandName === 'historia') {
+        const embed = new EmbedBuilder()
+            .setColor(0x0099FF)
+            .setTitle("O Protocolo Lázaro")
+            .setDescription(`🌆 **Bem-vindo a Neo-Veridia**\nAonde a magia foi industrializada.\n\nUse \`/criar\` para entrar na base de dados de mercenários.`);
+        
+        await interaction.reply({ embeds: [embed] });
+    }
 
-        // Busca ou Cria Usuário
-        let { data: user } = await supabase
-            .from('users')
-            .select('*')
-            .eq('discord_id', discordId)
-            .single();
+    // --- COMANDO: /criar ---
+    if (commandName === 'criar') {
+        const nome = options.getString('nome');
+        const classe = options.getString('classe');
 
-        if (!user) {
-            // Se não existe, cria um novo
-            const { data: newUser, error } = await supabase
-                .from('users')
-                .insert([{ discord_id: discordId, kiracoins: 0, username: interaction.user.username }])
-                .select()
-                .single();
-            
-            if (error) return interaction.editReply("Erro ao criar conta no banco.");
-            user = newUser;
-        }
+        const { error } = await supabase
+            .from('players')
+            .upsert({ 
+                discord_id: user.id, 
+                username: user.username,
+                character_name: nome,
+                class: classe
+            });
+
+        if (error) return interaction.reply({ content: "Erro ao salvar no Supabase.", ephemeral: true });
+
+        await interaction.reply(`✅ Personagem **${nome}** (${classe}) foi carregado no sistema!`);
+    }
+
+    // --- COMANDO: /loot ---
+    if (commandName === 'loot') {
+        await interaction.deferReply(); // Evita timeout do Discord
+
+        const { data: player } = await supabase.from('players').select('*').eq('discord_id', user.id).single();
+        if (!player) return interaction.editReply("Crie um personagem primeiro com `/criar`.");
+
+        // Busca item aleatório
+        const { data: items } = await supabase.from('loot_table').select('*');
+        const item = items[Math.floor(Math.random() * items.length)];
+
+        const newInventory = [...(player.inventory || []), item.name];
+        await supabase.from('players').update({ inventory: newInventory }).eq('discord_id', user.id);
 
         const embed = new EmbedBuilder()
-            .setColor(0xF1C40F)
-            .setTitle('🏦 Banco de Runas')
+            .setColor(0xFFD700)
+            .setTitle("🎁 Loot Encontrado!")
             .addFields(
-                { name: 'Titular', value: interaction.user.username },
-                { name: 'Saldo Atual', value: `${user.kiracoins} 🪙` }
+                { name: 'Item', value: item.name, inline: true },
+                { name: 'Descrição', value: item.description }
             );
 
         await interaction.editReply({ embeds: [embed] });
     }
 
-    // COMANDO: /RESGATAR
-    if (commandName === 'resgatar') {
-        const codigo = interaction.options.getString('codigo').toUpperCase();
+    // --- COMANDO: /perfil ---
+    if (commandName === 'perfil') {
+        const { data: player } = await supabase.from('players').select('*').eq('discord_id', user.id).single();
+        
+        if (!player) return interaction.reply("Nenhum personagem encontrado.");
+
+        const embed = new EmbedBuilder()
+            .setColor(0x00FF00)
+            .setTitle(`Ficha: ${player.character_name}`)
+            .addFields(
+                { name: 'Classe', value: player.class, inline: true },
+                { name: 'Inventário', value: player.inventory?.join('\n') || "Vazio" }
+            );
+
+        await interaction.reply({ embeds: [embed] });
+    }
+
+    // --- COMANDO: /combate ---
+    if (commandName === 'combate') {
         await interaction.deferReply();
 
-        // 1. Verifica validade do cupom
-        const { data: cupom } = await supabase
-            .from('cupons')
-            .select('*')
-            .eq('codigo', codigo)
-            .eq('active', true)
-            .single();
+        // 1. Verificar se o jogador existe
+        const { data: player } = await supabase.from('players').select('*').eq('discord_id', user.id).single();
+        if (!player) return interaction.editReply("Crie um personagem primeiro com `/criar`.");
 
-        if (!cupom) {
-            return interaction.editReply("❌ Código inválido ou expirado!");
-        }
+        // 2. Lista de Inimigos (NPCs)
+        const { data: enemies } = await supabase.from('enemies').select('*');
+        const npc = enemies[Math.floor(Math.random() * enemies.length)];
 
-        // 2. Verifica se já usou
-        const { data: uso } = await supabase
-            .from('user_cupons')
-            .select('*')
-            .eq('discord_id', discordId)
-            .eq('codigo_cupom', codigo)
-            .single();
-
-        if (uso) {
-            return interaction.editReply("⚠️ Você já usou este código, viajante!");
-        }
-
-        // 3. Busca usuário atual
-        let { data: user } = await supabase.from('users').select('*').eq('discord_id', discordId).single();
+        // 3. Lógica de Dados (1d20)
+        const d20 = Math.floor(Math.random() * 20) + 1;
+        let bonus = 0;
         
-        // Se usuário não existe no banco, cria agora
-        if (!user) {
-             const { data: newUser } = await supabase
-                .from('users')
-                .insert([{ discord_id: discordId, kiracoins: 0, username: interaction.user.username }])
-                .select().single();
-             user = newUser;
+        // Bonus situacional baseado na classe (exemplo simples)
+        if (player.class.toLowerCase().includes(npc.fraqueza.toLowerCase())) {
+            bonus = 5;
         }
 
-        // 4. Atualiza saldo e registra uso
-        const novoSaldo = user.kiracoins + cupom.premio;
+        const total = d20 + bonus;
+        let resultadoMsg = "";
+        let cor = 0xFF0000; // Vermelho (Falha)
 
-        await supabase.from('users').update({ kiracoins: novoSaldo }).eq('discord_id', discordId);
-        await supabase.from('user_cupons').insert({ discord_id: discordId, codigo_cupom: codigo });
-
-        await interaction.editReply(`✅ Sucesso! Você resgatou **${cupom.reward} Runas**! Novo saldo: ${novoSaldo}`);
-
-        // 5. Verifica cargo "Aristogato" (Gamification)
-        if (novoSaldo >= 1000) {
-            const role = interaction.guild.roles.cache.find(r => r.name === "Aristogato");
-            if (role) {
-                await interaction.member.roles.add(role);
-                await interaction.followUp("🎉 Você atingiu 1000 dabloons e se tornou um Aristogato!");
-            }
+        if (total >= 15) {
+            resultadoMsg = `🎯 **Sucesso Crítico!** Você destruiu o ${npc.nome} com um golpe magistral.`;
+            cor = 0x00FF00; // Verde
+        } else if (total >= 10) {
+            resultadoMsg = `⚔️ **Vitória!** Você derrotou o ${npc.nome}, mas saiu com alguns arranhões no cromo.`;
+            cor = 0xFFFF00; // Amarelo
+        } else {
+            resultadoMsg = `💀 **Derrota!** O ${npc.nome} superou as suas defesas. Você precisou fugir para os becos.`;
         }
+
+        const embed = new EmbedBuilder()
+            .setColor(cor)
+            .setTitle(`Combate: ${player.character_name} vs ${npc.nome}`)
+            .setDescription(resultadoMsg)
+            .addFields(
+                { name: 'Dado (d20)', value: `${d20}`, inline: true },
+                { name: 'Bónus de Classe', value: `+${bonus}`, inline: true },
+                { name: 'Total', value: `${total}`, inline: true }
+            )
+            .setFooter({ text: "Neo-Veridia não perdoa os fracos." });
+
+        await interaction.editReply({ embeds: [embed] });
     }
 });
-
-// --- FUNÇÃO DE LOOP (NOTIFICAÇÃO DE COMPRAS REAIS) ---
-async function checarComprasReais() {
-    try {
-        // Busca pedidos pendentes de aviso
-        const { data: pedidos, error } = await supabase
-            .from('orders') // Certifique-se que a tabela 'orders' existe
-            .select('*')
-            .eq('anunciado_no_discord', false); // Você precisa criar essa coluna boolean no Supabase
-
-        if (error || !pedidos || pedidos.length === 0) return;
-
-        const canal = client.channels.cache.get(process.env.CHANNEL_ID_AVISOS);
-        if (!canal) return console.log("Canal de avisos não encontrado");
-
-        const { data: users } = await supabase.from('users').select('username, discord_id');
-
-        for (const pedido of pedidos) {
-            const embed = new EmbedBuilder()
-                .setColor(0xE74C3C)
-                .setTitle('🚨 NOVA ENCOMENDA REAL!')
-                .setDescription(`O viajante ${users.username}, ID: ${users.discord_id}, acabou de comprar um **${pedido.item_name}** na loja física! 🎉`)
-                .setTimestamp();
-
-            await canal.send({ embeds: [embed] });
-
-            // Marca como anunciado para não repetir
-            await supabase
-                .from('orders')
-                .update({ anunciado_no_discord: true })
-                .eq('id', pedido.id);
-        }
-    } catch (err) {
-        console.error("Erro no loop de compras:", err);
-    }
-}
 
 client.login(process.env.DISCORD_TOKEN);
